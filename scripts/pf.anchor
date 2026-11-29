@@ -1,0 +1,34 @@
+# Airlock — pf anchor "airlock".
+# Only VPN tunnels, loopback, the LAN and your VPN/proxy servers are reachable.
+# If the VPN drops, the Mac is effectively offline until it's back.
+# Tables are filled at runtime from your VPN/proxy configs and /etc/airlock.conf.
+
+al_tunnels = "{ lo0 utun0 utun1 utun2 utun3 utun4 utun5 utun6 utun7 utun8 utun9 utun10 utun11 utun12 utun13 utun14 utun15 ipsec0 ipsec1 ipsec2 ipsec3 ppp0 }"
+
+table <al_servers> persist     # VPN / proxy servers (auto-discovered + EXTRA_SERVERS)
+table <al_dns>     persist     # plain DNS servers that may be reached directly
+table <al_lan>     const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255/32 }
+
+# Tunnels and loopback: anything goes
+pass quick on $al_tunnels all
+
+# LAN (router, local DNS, printers, LAN devices), DHCP
+pass out quick inet to <al_lan>
+pass in  quick inet from <al_lan>
+pass out quick inet proto udp from any port 68 to any port 67
+
+# VPN / proxy servers and DNS
+pass out quick inet to <al_servers>
+pass out quick inet proto { udp tcp } to <al_dns> port 53
+
+# IPv6: link-local / neighbour discovery only
+pass quick inet6 proto ipv6-icmp all
+pass out quick inet6 to { fe80::/10, ff00::/8 }
+pass in  quick inet6 from fe80::/10
+
+# Bypass mode: the daemon loads "pass out quick all" here only while the
+# Internet route goes through a VPN tunnel, and empties it when it doesn't.
+anchor "bypass"
+
+# Everything else is dropped (and logged to pflog0 for the app)
+block drop log quick all
