@@ -13,6 +13,8 @@ let installScript = Bundle.main.path(forResource: "install", ofType: "sh") ?? ""
 let settingsFile = "/etc/airlock.conf"
 let serversCache = "/var/db/airlock/servers"
 let loginAgentLabel = "io.github.sky93.airlock.ui"
+/// `Airlock --demo` shows the panel with sample data in a plain window (for README screenshots).
+let demoMode = CommandLine.arguments.contains("--demo")
 let loginAgent = NSHomeDirectory() + "/Library/LaunchAgents/\(loginAgentLabel).plist"
 
 // MARK: - Shell helpers
@@ -237,6 +239,7 @@ final class Model: ObservableObject {
     private var timer: Timer?
 
     init() {
+        if demoMode { loadDemo(); return }
         refresh()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         HotKey.handler = { [weak self] in
@@ -259,6 +262,32 @@ final class Model: ObservableObject {
                 self.publishPF()
             }
         }
+    }
+
+    /// Sample data only (documentation addresses from RFC 5737), never real state.
+    private func loadDemo() {
+        fw = .on; installedVersion = requiredVersion
+        clients = ["WireGuard"]; vpnName = "WireGuard"; tunnel = "utun4"
+        publicIP = "203.0.113.42"; country = "Amsterdam, NL"; flag = flagEmoji("NL")
+        startAtLogin = true
+        let now = Date()
+        pfBlocks = [
+            PFBlock(id: "a", dir: "out", proto: "tcp", ip: "198.51.100.23", port: "443", iface: "en0", count: 42, last: now),
+            PFBlock(id: "b", dir: "out", proto: "udp", ip: "192.0.2.53", port: "53", iface: "en0", count: 17, last: now),
+            PFBlock(id: "c", dir: "in", proto: "tcp", ip: "198.51.100.7", port: "22", iface: "en0", count: 6, last: now),
+            PFBlock(id: "d", dir: "out", proto: "tcp", ip: "2001:db8::1", port: "443", iface: "en0", count: 3, last: now),
+        ]
+        showBlocked = true
+        var bs: [Double] = [], ps: [Double] = []
+        for i in 0..<chartPoints {
+            let x = Double(i)
+            let burst = (i > 150 && i < 175) ? 38 * sin((x - 150) / 25 * .pi) : 0
+            bs.append(max(0, 4 + 3 * sin(x / 9) + 2 * sin(x / 3.7) + burst))
+            ps.append(max(0, 1_400_000 + 900_000 * sin(x / 23) + 350_000 * sin(x / 5.3)))
+        }
+        live.series = bs; live.proxySeries = ps
+        live.blockRate = bs.last ?? 0; live.proxyRate = ps.last ?? 0
+        live.totalBlockedPackets = 12_408; live.totalBlockedBytes = 1_930_000; live.totalProxyBytes = 2_640_000_000
     }
 
     // MARK: notifications on state changes
@@ -421,6 +450,7 @@ final class Model: ObservableObject {
     }
 
     func refresh() {
+        if demoMode { return }
         tunnel = routeTunnel()
         Task.detached {
             let (code, out) = ksctl("stats")
@@ -538,6 +568,7 @@ final class Model: ObservableObject {
 
     /// Public IP + country. Tries three services; keeps the last good answer on failure.
     func checkIP() {
+        if demoMode { return }
         guard !checkingIP else { return }
         checkingIP = true
         lastIPCheck = Date()
@@ -699,7 +730,7 @@ struct SettingRow: View {
                 }
             }
             Spacer()
-            Toggle("", isOn: isOn).toggleStyle(.switch).controlSize(.mini).labelsHidden().disabled(disabled)
+            Toggle("", isOn: isOn).appSwitch(mini: true).labelsHidden().disabled(disabled)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
     }
@@ -1007,7 +1038,7 @@ struct ContentView: View {
                 if m.busy { ProgressView().controlSize(.small) }
                 if m.fw != .notInstalled {
                     Toggle("", isOn: Binding(get: { m.fw == .on }, set: { m.setEnabled($0) }))
-                        .toggleStyle(.switch).labelsHidden()
+                        .appSwitch(mini: false).labelsHidden()
                         .disabled(m.busy || m.fw == .unknown)
                         .help("Airlock on/off  ⌃⌥⌘K")
                 }
@@ -1120,7 +1151,7 @@ struct ContentView: View {
                 IconButton(id: "servers", icon: "server.rack", help: "Allowed servers", active: m.showServers) {
                     withAnimation(.easeInOut(duration: 0.2)) { m.showServers.toggle() }
                 }
-                IconButton(id: "edit", icon: "slider.horizontal.3", help: "Settings file (/etc/killswitch.conf, edit with sudo)") {
+                IconButton(id: "edit", icon: "slider.horizontal.3", help: "Settings file (/etc/airlock.conf, edit with sudo)") {
                     NSWorkspace.shared.open([URL(fileURLWithPath: settingsFile)],
                                             withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
                                             configuration: NSWorkspace.OpenConfiguration())
@@ -1145,13 +1176,77 @@ struct ContentView: View {
 @main
 struct AirlockApp: App {
     @StateObject private var model = Model()
+    init() { if demoMode { DispatchQueue.main.async { DemoShot.show() } } }
     var body: some Scene {
-        MenuBarExtra {
+        MenuBarExtra(isInserted: .constant(!demoMode)) {
             ContentView().environmentObject(model)
         } label: {
             Image(nsImage: menuBarIcon(active: model.fw == .on,
                                        warn: model.fw != .on && model.fw != .unknown && model.fw != .notInstalled))
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// `Airlock --demo <out.png>`: renders the panel with sample data over a gradient and saves a PNG.
+@MainActor
+enum DemoShot {
+    static var window: NSWindow?
+    static func show() {
+        let model = Model()
+        let scene = ZStack {
+            LinearGradient(colors: [Color(red: 0.10, green: 0.55, blue: 0.42), Color(red: 0.05, green: 0.22, blue: 0.34),
+                                    Color(red: 0.10, green: 0.08, blue: 0.24)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            ContentView().environmentObject(model)
+                .background(Color(nsColor: .windowBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+                .padding(64)
+        }
+        let host = NSHostingView(rootView: scene.fixedSize())
+        let size = host.fittingSize
+        let w = KeyWindow(contentRect: NSRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+        w.contentView = host
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        window = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            let out = CommandLine.arguments.drop { $0 != "--demo" }.dropFirst().first ?? "airlock-demo.png"
+            host.layoutSubtreeIfNeeded()
+            let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+            print("wrote \(out) \(rep.pixelsWide)x\(rep.pixelsHigh)")
+            NSApp.terminate(nil)
+        }
+    }
+}
+
+/// Borderless windows can't become key by default; key windows draw controls in their active colours.
+final class KeyWindow: NSWindow { override var canBecomeKey: Bool { true } }
+
+/// The system switch, or (in --demo renders, where AppKit can't draw the accent) a SwiftUI look-alike.
+struct DemoSwitch: ToggleStyle {
+    let mini: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        let w: CGFloat = mini ? 26 : 38, h: CGFloat = mini ? 15 : 22
+        return Capsule()
+            .fill(configuration.isOn ? Color.accentColor : Color.primary.opacity(0.15))
+            .frame(width: w, height: h)
+            .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5).padding(1.5)
+            }
+    }
+}
+
+extension View {
+    @ViewBuilder func appSwitch(mini: Bool) -> some View {
+        if demoMode { toggleStyle(DemoSwitch(mini: mini)) }
+        else if mini { toggleStyle(.switch).controlSize(.mini) }
+        else { toggleStyle(.switch) }
     }
 }

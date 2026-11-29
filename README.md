@@ -1,6 +1,14 @@
-# Airlock
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="Airlock icon">
+</p>
 
-A firewall kill switch for VPNs and proxy clients on macOS, with a menu bar app.
+<h1 align="center">Airlock</h1>
+
+<p align="center">A firewall kill switch for VPNs and proxy clients on macOS, with a menu bar app.</p>
+
+<p align="center">
+  <img src="assets/screenshot.png" width="420" alt="Airlock menu bar panel: protected via WireGuard, live blocked and proxied traffic chart, list of blocked connections">
+</p>
 
 When your VPN drops, quits, crashes or updates itself, apps silently fall back to your normal connection and your real IP leaks. Airlock uses the macOS packet filter (`pf`) so that **nothing leaves your Mac unless it goes through the VPN tunnel or to your VPN's own servers**. If the VPN goes down, the Mac stays offline until it's back.
 
@@ -96,6 +104,8 @@ This removes the firewall rules, daemon, settings and sudoers entry, and restore
 ```
 
 Requires the Xcode command line tools and macOS 14 or newer.
+
+To regenerate the README images: `swift tools/make-icon.swift assets/icon.png` for the icon, and `dist/Airlock.app/Contents/MacOS/Airlock --demo assets/screenshot.png` for the screenshot (it uses sample data, not your real connection).
 
 ## License
 

@@ -15,6 +15,14 @@ done
 lipo -create dist/obj/Airlock-arm64 dist/obj/Airlock-x86_64 -output "$APP/Contents/MacOS/Airlock"
 rm -rf dist/obj
 
+# app icon (assets/icon.png is rendered by tools/make-icon.swift)
+ICONSET=dist/AppIcon.iconset; mkdir -p "$ICONSET"
+for sz in 16 32 128 256 512; do
+  sips -z $sz $sz assets/icon.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+  sips -z $((sz*2)) $((sz*2)) assets/icon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" && rm -rf "$ICONSET"
+
 # root-side files the app installs on first launch
 install -m 755 scripts/airlock scripts/install.sh scripts/uninstall.sh "$APP/Contents/Resources/"
 install -m 644 scripts/pf.anchor scripts/pf.conf scripts/io.github.sky93.airlock.plist "$APP/Contents/Resources/"
@@ -27,6 +35,7 @@ cat > "$APP/Contents/Info.plist" <<PL
   <key>CFBundleName</key><string>Airlock</string>
   <key>CFBundleDisplayName</key><string>Airlock</string>
   <key>CFBundleExecutable</key><string>Airlock</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
