@@ -9,6 +9,7 @@ Works with **Surge, WireGuard, OpenVPN (incl. Tunnelblick and OpenVPN Connect), 
 ## Install
 
 ```bash
+brew trust --cask sky93/tap/airlock   # Homebrew 7+ requires trusting third-party casks
 brew install --cask sky93/tap/airlock
 ```
 
