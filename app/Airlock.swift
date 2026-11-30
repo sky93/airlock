@@ -6,6 +6,7 @@ import AppKit
 import Charts
 import Darwin
 import Carbon
+import Network
 import UserNotifications
 
 let ctl = "/Library/PrivilegedHelperTools/airlock"
@@ -52,11 +53,28 @@ let knownClients: [(match: String, name: String)] = [
 /// VPN apps that run their own pf firewall and can fight with Airlock.
 let conflictingClients = ["Windscribe", "Mullvad", "ProtonVPN", "NordVPN", "ExpressVPN", "Surfshark", "PIA"]
 
+/// Executable paths of all running processes, newline-separated (libproc; no `ps` spawn).
+func processPaths() -> [UInt8] {
+    var pids = [pid_t](repeating: 0, count: 4096)
+    let n = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
+    var out: [UInt8] = []; out.reserveCapacity(max(n, 0) * 96)
+    var buf = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    for pid in pids.prefix(max(n, 0)) where pid > 0 {
+        let len = Int(proc_pidpath(pid, &buf, UInt32(buf.count)))
+        if len > 0 { out.append(contentsOf: buf[..<len]); out.append(10) }
+    }
+    return out
+}
+
 func runningClients() -> (clients: [String], conflicts: [String]) {
-    let (_, out) = sh("/bin/ps", ["-axo", "comm="])
+    let hay = processPaths()
+    func has(_ needle: String) -> Bool {
+        let nd = Array(needle.utf8)
+        return hay.withUnsafeBytes { h in nd.withUnsafeBytes { memmem(h.baseAddress, h.count, $0.baseAddress, $0.count) != nil } }
+    }
     var found: [String] = [], conflicts: [String] = []
-    for (match, name) in knownClients where out.contains(match) && !found.contains(name) { found.append(name) }
-    for c in conflictingClients where out.contains("/\(c)") || out.contains("\(c).app") { conflicts.append(c) }
+    for (match, name) in knownClients where !found.contains(name) && has(match) { found.append(name) }
+    for c in conflictingClients where has("/\(c)") || has("\(c).app") { conflicts.append(c) }
     return (found, conflicts)
 }
 
@@ -237,9 +255,11 @@ final class Model: ObservableObject {
     private var lastIPCheck = Date.distantPast
     private var lastNetKey = ""
     private var timer: Timer?
+    private let pathMonitor = NWPathMonitor()
 
     init() {
         if demoMode { loadDemo(); return }
+        localChecks()
         refresh()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         HotKey.handler = { [weak self] in
@@ -249,19 +269,35 @@ final class Model: ObservableObject {
             }
         }
         HotKey.register()
-        // every second: cheap local checks (+ notifications); full stats while open, every 5 s when closed
+        // Network changes (VPN up/down) re-check the route right away, so notifications stay instant
+        // while the periodic poll can be slow when the panel is closed.
+        pathMonitor.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor in self?.localChecks() }
+        }
+        pathMonitor.start(queue: .main)
+        // every second while the panel is open; every 5 s when closed
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 self.pollN += 1
-                let rc = runningClients()
-                self.clients = rc.clients; self.conflicts = rc.conflicts
-                self.tunnel = routeTunnel()
-                self.checkTransition()
-                if self.visible || self.pollN % 5 == 0 { self.refresh() }
+                if self.visible || self.pollN % 5 == 0 {
+                    self.localChecks()
+                    self.refresh()
+                }
                 self.publishPF()
             }
         }
+        timer?.tolerance = 0.5
+    }
+
+    /// Cheap local state (running clients, tunnel route); assigns only on change to avoid redrawing SwiftUI.
+    func localChecks() {
+        let rc = runningClients()
+        if clients != rc.clients { clients = rc.clients }
+        if conflicts != rc.conflicts { conflicts = rc.conflicts }
+        let t = routeTunnel()
+        if tunnel != t { tunnel = t }
+        checkTransition()
     }
 
     /// Sample data only (documentation addresses from RFC 5737), never real state.
@@ -451,14 +487,15 @@ final class Model: ObservableObject {
 
     func refresh() {
         if demoMode { return }
-        tunnel = routeTunnel()
         Task.detached {
             let (code, out) = ksctl("stats")
-            let wantHosts = await MainActor.run { self.pollN % 3 == 0 || self.blockedHosts.isEmpty }
+            // Surge's request log only feeds the open panel
+            let wantHosts = await MainActor.run { self.visible && (self.pollN % 3 == 0 || self.blockedHosts.isEmpty) }
             let surge = await MainActor.run { self.surgeRunning }
             let snap = wantHosts && surge ? surgeSnapshot() : nil
             await MainActor.run {
                 self.apply(code: code, out: out)
+                self.checkTransition()
                 if let snap {
                     self.blockedHosts = snap.hosts
                     self.ipHost.merge(snap.ipHost) { _, new in new }
@@ -1168,7 +1205,7 @@ struct ContentView: View {
         .frame(width: 360)
         .background(Blur().ignoresSafeArea())
         .background(SolidWindow())
-        .onAppear { m.visible = true; m.refresh() }
+        .onAppear { m.visible = true; m.localChecks(); m.refresh() }
         .onDisappear { m.visible = false; m.updateStream() }
     }
 }

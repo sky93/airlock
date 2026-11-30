@@ -346,9 +346,12 @@ case "$1" in
     while true; do
       if [ ! -f "$FLAG" ] && ! loaded; then apply; fi
       sync_bypass
-      sig=$(sources_sig)
-      if [ ! -f "$FLAG" ] && { [ "$sig" != "$lastsig" ] || [ $((n % 300)) -eq 0 ]; }; then
-        sync_servers; lastsig=$sig
+      # VPN config sources: fingerprint every 5 s (spawns ps/find/md5), full resync at least every 5 min
+      if [ $((n % 5)) -eq 0 ]; then
+        sig=$(sources_sig)
+        if [ ! -f "$FLAG" ] && { [ "$sig" != "$lastsig" ] || [ $((n % 300)) -eq 0 ]; }; then
+          sync_servers; lastsig=$sig
+        fi
       fi
       n=$((n+1)); sleep 1
     done ;;
