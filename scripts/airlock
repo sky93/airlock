@@ -340,8 +340,11 @@ case "$1" in
     exec tcpdump -n -l -q -e -tt -i pflog0 2>/dev/null ;;
   daemon)
     need_root
-    # react instantly when routes change (VPN going away)
-    ( route -n monitor 2>/dev/null | while read -r _; do sync_bypass; done ) &
+    # react instantly when routes change (VPN going away). Only real changes: lookups (RTM_GET, incl.
+    # our own `route get`) and RTM_MISS would re-trigger this endlessly; each message is several lines.
+    ( route -n monitor 2>/dev/null | while read -r t _; do
+        case "$t" in RTM_ADD:|RTM_DELETE:|RTM_CHANGE:|RTM_IFINFO:|RTM_NEWADDR:|RTM_DELADDR:|RTM_IFANNOUNCE:) sync_bypass ;; esac
+      done ) &
     n=0; lastsig=""
     while true; do
       if [ ! -f "$FLAG" ] && ! loaded; then apply; fi
